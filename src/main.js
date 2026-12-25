@@ -142,7 +142,8 @@ let curCamAzimuth = 0.0;
 let curCamElevation = 0.05;
 let curCamDist = 12.8;
 let curCamFov = 42;
-let curViewShiftRatio = 0; // 0 = centered gift-box opening, 0.19 = tree framed on right half!
+let curViewShiftX = 0; // Desktop: shifts tree smoothly to right half
+let curViewShiftY = 0; // Mobile portrait: lifts tree cleanly into upper half above text!
 
 let isDragging = false;
 let pointerDownPos = { x: 0, y: 0 };
@@ -222,11 +223,15 @@ canvas.addEventListener(
 function evalChoreoCamera(t, elapsed) {
   const s = THREE.MathUtils.smoothstep;
 
+  const isWide = window.innerWidth > 820;
+  // Pull slightly farther back on narrow mobile portrait so the full tree & mandala rings fit comfortably
+  const portraitScale = isWide ? 1.0 : 1.38;
+
   // 1. Distance trajectory: intimate box approach -> open pull-back -> grand gala settle
-  let dist = 12.8;
-  dist = THREE.MathUtils.lerp(dist, 11.4, s(t, 0.0, 0.95));
-  dist = THREE.MathUtils.lerp(dist, 13.6, s(t, 1.15, 3.35));
-  dist = THREE.MathUtils.lerp(dist, BASE_CAM_DIST, s(t, 4.8, 7.6));
+  let dist = 12.8 * portraitScale;
+  dist = THREE.MathUtils.lerp(dist, 11.4 * portraitScale, s(t, 0.0, 0.95));
+  dist = THREE.MathUtils.lerp(dist, 13.6 * portraitScale, s(t, 1.15, 3.35));
+  dist = THREE.MathUtils.lerp(dist, BASE_CAM_DIST * (isWide ? 1.0 : 1.44), s(t, 4.8, 7.6));
 
   // 2. Azimuth: centered symmetrical gift box -> graceful gentle arc as tree blooms -> quiet figure-8 drift
   let az = 0.0;
@@ -245,15 +250,17 @@ function evalChoreoCamera(t, elapsed) {
   lookY = THREE.MathUtils.lerp(lookY, 0.85, s(t, 1.25, 3.4));
   lookY = THREE.MathUtils.lerp(lookY, 0.68, s(t, 4.6, 7.4));
 
-  // 5. Silky editorial horizontal framing shift right after Crown Star ignition (7.35s -> 9.65s)
-  const isWide = window.innerWidth > 820;
-  const viewShift = isWide ? 0.19 * s(t, 7.35, 9.65) : 0.0;
+  // 5. Silky editorial framing shift right after Crown Star ignition (7.35s -> 9.65s):
+  //    Desktop: glides tree smoothly to the RIGHT half; Mobile portrait: lifts tree into UPPER half!
+  const shiftEase = s(t, 7.35, 9.65);
+  const viewShiftX = isWide ? 0.19 * shiftEase : 0.0;
+  const viewShiftY = isWide ? 0.0 : 0.175 * shiftEase;
 
   // 6. Subtle luminous FOV breath right on the Crown Star radial sparkler burst (6.65s -> 7.85s)
   const fovKick = s(t, 6.65, 6.95) * (1.0 - s(t, 7.05, 7.95)) * 2.4;
   const fov = 42 + fovKick;
 
-  return { dist, az, el, lookY, fov, viewShift };
+  return { dist, az, el, lookY, fov, viewShiftX, viewShiftY };
 }
 
 // =========================================================================
@@ -295,7 +302,8 @@ function resetSceneImmediate() {
   curCamElevation = 0.05;
   curCamDist = 12.8;
   curCamFov = 42;
-  curViewShiftRatio = 0;
+  curViewShiftX = 0;
+  curViewShiftY = 0;
   camera.clearViewOffset();
   currentLookTarget.set(0, 0.15, 0);
   btnSkipIntro?.classList.remove('fade-out');
@@ -412,15 +420,16 @@ function stepScene(dt) {
   curCamElevation += (choreo.el - curCamElevation) * damp;
   curCamDist += (choreo.dist - curCamDist) * damp;
   curCamFov += (choreo.fov - curCamFov) * damp;
-  curViewShiftRatio += (choreo.viewShift - curViewShiftRatio) * damp;
+  curViewShiftX += (choreo.viewShiftX - curViewShiftX) * damp;
+  curViewShiftY += (choreo.viewShiftY - curViewShiftY) * damp;
   currentLookTarget.y += (choreo.lookY - currentLookTarget.y) * damp;
 
-  // Apply silky horizontal frustum shift so the 3D tree glides gracefully right while 360 orbit stays centered on tree
+  // Apply silky frustum shift (horizontal on desktop, vertical lift on mobile portrait)
   const w = window.innerWidth;
   const h = window.innerHeight;
-  if (curViewShiftRatio > 0.0005) {
+  if (curViewShiftX > 0.0005 || curViewShiftY > 0.0005) {
     camera.fov = curCamFov;
-    camera.setViewOffset(w, h, -w * curViewShiftRatio, 0, w, h);
+    camera.setViewOffset(w, h, -w * curViewShiftX, h * curViewShiftY, w, h);
   } else {
     camera.clearViewOffset();
     if (Math.abs(camera.fov - curCamFov) > 0.01) {
@@ -431,7 +440,7 @@ function stepScene(dt) {
 
   const finalAz = curCamAzimuth + smoothUserAzimuth;
   const finalEl = THREE.MathUtils.clamp(curCamElevation + smoothUserElevation, -0.32, 0.5);
-  const finalDist = THREE.MathUtils.clamp(curCamDist + smoothUserZoom, 8.8, 19.0);
+  const finalDist = THREE.MathUtils.clamp(curCamDist + smoothUserZoom, 8.8, 24.0);
 
   const horizontalR = Math.cos(finalEl) * finalDist;
   camera.position.set(
