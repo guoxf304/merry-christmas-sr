@@ -1,12 +1,15 @@
 /**
  * Pure Web Audio API ethereal Christmas celesta & harp arpeggio music-box engine
  * with crystalline sparkle harmonics and soft distant firework chimes.
+ * Enabled by default: starts immediately when permitted by browser autoplay policy,
+ * or unlocks seamlessly on the first user touch/click/key gesture anywhere on the page.
  */
 export function createAudioEngine() {
   let ctx = null;
   let masterGain = null;
-  let enabled = false;
+  let enabled = true;
   let melodyTimer = null;
+  let melodyRunning = false;
   let noteIndex = 0;
 
   // Delicate music-box arrangement of "We Wish You a Merry Christmas" (MIDI, beats, optional chord root)
@@ -28,18 +31,17 @@ export function createAudioEngine() {
   function ensureContext() {
     if (!ctx) {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return null;
       ctx = new AudioCtx();
       masterGain = ctx.createGain();
       masterGain.gain.value = 0.26;
       masterGain.connect(ctx.destination);
     }
-    if (ctx.state === 'suspended') {
-      ctx.resume();
-    }
+    return ctx;
   }
 
   function playBell(midi, gainScale = 1.0, duration = 2.6, delay = 0) {
-    if (!enabled || !ctx || midi === 0) return;
+    if (!enabled || !ctx || ctx.state !== 'running' || midi === 0) return;
     const now = ctx.currentTime + delay;
     const freq = midiToFreq(midi);
 
@@ -82,13 +84,16 @@ export function createAudioEngine() {
   }
 
   function scheduleNextNote() {
-    if (!enabled) return;
+    if (!enabled || !ctx || ctx.state !== 'running') {
+      melodyRunning = false;
+      return;
+    }
+    melodyRunning = true;
     const [midi, beats, root] = MELODY[noteIndex];
     noteIndex = (noteIndex + 1) % MELODY.length;
 
     if (midi > 0) {
       playBell(midi + 12, 0.82, 2.5, 0);
-      // Ethereal rolled harp accompaniment on harmonic downbeats
       if (root > 0) {
         playBell(root, 0.28, 3.2, 0.0);
         playBell(root + 7, 0.22, 2.8, 0.07);
@@ -100,8 +105,62 @@ export function createAudioEngine() {
     melodyTimer = setTimeout(scheduleNextNote, ms);
   }
 
+  function kickMelodyIfRunning() {
+    if (enabled && ctx && ctx.state === 'running' && !melodyRunning) {
+      scheduleNextNote();
+    }
+  }
+
+  function unlockOnGesture() {
+    if (!enabled) return;
+    const c = ensureContext();
+    if (!c) return;
+    if (c.state === 'suspended') {
+      c.resume()
+        .then(() => {
+          kickMelodyIfRunning();
+          if (c.state === 'running') removeUnlockListeners();
+        })
+        .catch(() => {});
+    } else if (c.state === 'running') {
+      kickMelodyIfRunning();
+      removeUnlockListeners();
+    }
+  }
+
+  const UNLOCK_EVENTS = ['pointerdown', 'touchstart', 'click', 'keydown'];
+  function addUnlockListeners() {
+    for (const ev of UNLOCK_EVENTS) {
+      window.addEventListener(ev, unlockOnGesture, { passive: true });
+    }
+  }
+  function removeUnlockListeners() {
+    for (const ev of UNLOCK_EVENTS) {
+      window.removeEventListener(ev, unlockOnGesture);
+    }
+  }
+
+  function start() {
+    enabled = true;
+    const c = ensureContext();
+    if (!c) return;
+    if (c.state === 'running') {
+      kickMelodyIfRunning();
+      return;
+    }
+    addUnlockListeners();
+    c.resume()
+      .then(() => {
+        if (c.state === 'running') {
+          kickMelodyIfRunning();
+          removeUnlockListeners();
+        }
+      })
+      .catch(() => {});
+  }
+
   function playFireworkPop() {
-    if (!enabled || !ctx) return;
+    if (!enabled || !ctx || ctx.state !== 'running') return;
     const now = ctx.currentTime;
     const bufferSize = Math.floor(ctx.sampleRate * 0.35);
     const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
@@ -132,12 +191,21 @@ export function createAudioEngine() {
   function toggle() {
     enabled = !enabled;
     if (enabled) {
-      ensureContext();
-      noteIndex = 0;
+      const c = ensureContext();
       clearTimeout(melodyTimer);
-      scheduleNextNote();
+      melodyRunning = false;
+      if (c) {
+        c.resume()
+          .then(() => {
+            kickMelodyIfRunning();
+            if (c.state === 'running') removeUnlockListeners();
+          })
+          .catch(() => {});
+      }
     } else {
       clearTimeout(melodyTimer);
+      melodyRunning = false;
+      removeUnlockListeners();
     }
     return enabled;
   }
@@ -146,5 +214,5 @@ export function createAudioEngine() {
     return enabled;
   }
 
-  return { toggle, isEnabled, playFireworkPop };
+  return { start, toggle, isEnabled, playFireworkPop };
 }

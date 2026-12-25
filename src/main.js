@@ -335,6 +335,12 @@ btnSkipIntro?.addEventListener('click', () => {
 });
 btnFirework?.addEventListener('click', () => fireworks.launchRandom());
 
+// Start music box enabled by default (plays immediately or unlocks seamlessly on first gesture)
+btnAudio?.classList.add('is-on');
+iconAudioOff?.classList.add('hidden');
+iconAudioOn?.classList.remove('hidden');
+audio.start();
+
 btnAudio?.addEventListener('click', () => {
   const on = audio.toggle();
   btnAudio.classList.toggle('is-on', on);
